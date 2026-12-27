@@ -1,6 +1,7 @@
 # backendSong/app.py
 
 from flask import Flask, jsonify, session, redirect, render_template
+import os
 from flask_cors import CORS
 
 from config import FLASK_SECRET_KEY, FRONTEND_URL, ALLOWED_ORIGINS as CONFIG_ALLOWED_ORIGINS
@@ -213,4 +214,4 @@ def quiz_global_hits():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

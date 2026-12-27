@@ -1,0 +1,44 @@
+# The gate as a plain workflow. It needs no server, so it is the quickest way to protect a repository.
+name: supply-chain-gate
+on: pull_request            # never pull_request_target: that would hand secrets to code from forks
+permissions: {contents: read}
+concurrency:
+  group: gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Get the gate from the default branch, not from the pull request
+        uses: actions/checkout@v4
+        with: {repository: Srivibhu/supply-chain-gate, path: gate, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: head, ref: "${{ github.event.pull_request.head.sha }}", persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: base, ref: "${{ github.event.pull_request.base.sha }}", persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/scgate
+          key: scgate-${{ hashFiles('base/**/requirements*.txt', 'base/**/uv.lock', 'base/**/poetry.lock') }}
+          restore-keys: scgate-
+      - run: |
+          pipx install semgrep==1.190.0
+          pipx install checkov
+          pipx install detect-secrets==1.5.0
+          pip install ./gate
+      - name: Scan both sides with the base branch's policy
+        run: |
+          scgate scan base --config base/.scgate.yml -o base.json || true
+          scgate scan head --config base/.scgate.yml -o head.json || true
+      - name: Decide
+        run: |
+          rc=0
+          scgate gate head.json --base base.json --config base/.scgate.yml --markdown report.md --sarif gate.sarif || rc=$?
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: gate-report, path: "report.md\ngate.sarif\nhead.json"}

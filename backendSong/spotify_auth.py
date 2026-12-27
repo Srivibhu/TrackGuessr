@@ -1,8 +1,11 @@
 # backendSong/spotify_auth.py
 
 import base64
+import hmac
 import requests
+import secrets
 import time
+from urllib.parse import urlencode
 from flask import session, redirect, request
 
 from config import SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, REDIRECT_URI, FRONTEND_URL
@@ -21,15 +24,16 @@ def _encode_client_credentials():
 def spotify_login():
     scope = "user-top-read playlist-read-private playlist-read-collaborative"
 
-    print("DEBUG REDIRECT_URI =", REDIRECT_URI, flush=True)
-    auth_url = (
-        "https://accounts.spotify.com/authorize"
-        f"?client_id={SPOTIFY_CLIENT_ID}"
-        f"&response_type=code"
-        f"&redirect_uri={REDIRECT_URI}"
-        f"&scope={scope}"
-        f"&show_dialog=true"  # <-- this forces Spotify to show the chooser every time
-    )
+    # A one-time value that must come back unchanged, so nobody can finish a login the user didn't start
+    session["oauth_state"] = secrets.token_urlsafe(32)
+    auth_url = "https://accounts.spotify.com/authorize?" + urlencode({
+        "client_id": SPOTIFY_CLIENT_ID,
+        "response_type": "code",
+        "redirect_uri": REDIRECT_URI,
+        "scope": scope,
+        "state": session["oauth_state"],
+        "show_dialog": "true",  # forces Spotify to show the chooser every time
+    })
 
     return redirect(auth_url)
 
@@ -38,6 +42,11 @@ def spotify_login():
 # 2. Spotify redirects back -> exchange code
 # -------------------------------------------
 def spotify_callback():
+    expected = session.pop("oauth_state", None)
+    returned = request.args.get("state", "")
+    if not expected or not hmac.compare_digest(expected.encode(), returned.encode()):
+        return "Login expired or was not started here. Please try again.", 400
+
     code = request.args.get("code")
 
     if not code:
@@ -54,7 +63,7 @@ def spotify_callback():
         "Content-Type": "application/x-www-form-urlencoded",
     }
 
-    response = requests.post(TOKEN_URL, data=token_data, headers=headers)
+    response = requests.post(TOKEN_URL, data=token_data, headers=headers, timeout=10)
     tokens = response.json()
 
     if "access_token" not in tokens:
@@ -99,7 +108,7 @@ def get_valid_token():
         "Content-Type": "application/x-www-form-urlencoded",
     }
 
-    response = requests.post(TOKEN_URL, data=refresh_data, headers=headers)
+    response = requests.post(TOKEN_URL, data=refresh_data, headers=headers, timeout=10)
     tokens = response.json()
 
     if "access_token" not in tokens:
